@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { Book } from "../data/books";
 import type { BookText } from "../data/bookText";
-import { useLibrary, type PetId, type ReadingPhase } from "../store/useLibrary";
+import { FUR_PRESETS, useLibrary, type Bookmark, type PetId, type ReadingPhase } from "../store/useLibrary";
 
 type Props = {
   book: Book | undefined;
@@ -60,6 +60,34 @@ function nextPosition(chapters: BookText["chapters"], pos: Position): Position |
   return null;
 }
 
+function samePosition(a: Position, b: Position) {
+  return a.chapterIdx === b.chapterIdx && a.pageIdx === b.pageIdx;
+}
+
+// Turns a saved bookmark back into a spread the reader can land on. Saved
+// positions normally come straight from Next/Previous/the chapter list, so
+// they're already valid, but if `npm run fetch-books` is ever re-run and a
+// book's pages shift, an old bookmark could point past the end or at the
+// second page of a spread. Clamp it, and snap it onto a spread start:
+// chapter 0 runs 0 (title spread), 1, 3, 5...; every other chapter 0, 2, 4...
+// Anything that can't be resumed sensibly falls back to the title spread.
+function resumePosition(chapters: BookText["chapters"], mark: Bookmark | undefined): Position {
+  if (!mark || chapters.length === 0) return START;
+  const chapterIdx = Math.min(Math.max(0, mark.chapterIdx), chapters.length - 1);
+  const pageCount = chapters[chapterIdx].pages.length;
+  if (pageCount === 0) return START;
+  let pageIdx = Math.min(Math.max(0, mark.pageIdx), pageCount - 1);
+  if (chapterIdx === 0) {
+    if (pageIdx > 0 && pageIdx % 2 === 0) pageIdx -= 1;
+  } else if (pageIdx % 2 === 1) {
+    pageIdx -= 1;
+  }
+  const pos = { chapterIdx, pageIdx };
+  // Never reopen on the final spread: reaching it wakes the dog and grows the
+  // plant, and that should take actually finishing the book.
+  return nextPosition(chapters, pos) === null ? START : pos;
+}
+
 function prevPosition(chapters: BookText["chapters"], pos: Position): Position | null {
   if (isTitleSpread(pos)) return null;
   if (pos.chapterIdx === 0 && pos.pageIdx === 1) return START;
@@ -80,11 +108,16 @@ export default function ReadingView({ book, phase, onClose }: Props) {
   const [loadState, setLoadState] = useState<LoadState>("idle");
   const [pos, setPos] = useState<Position>(START);
   const [showChapterList, setShowChapterList] = useState(false);
+  // The spread the reader came back to, if any. The cat's bookmark ribbon
+  // shows on that spread only and goes once they turn the page.
+  const [resumedAt, setResumedAt] = useState<Position | null>(null);
 
-  // Fresh start every time a book is opened — no bookmarks yet (roadmap).
+  // Every time a book is opened, pick up where the reader left off (see
+  // Spread below for where the bookmark is saved).
   useEffect(() => {
     if (!show || !book) return;
     setPos(START);
+    setResumedAt(null);
     setShowChapterList(false);
     setLoadState("loading");
     const loader = bookTextModules[`../data/book-text/${book.id}.json`];
@@ -95,6 +128,12 @@ export default function ReadingView({ book, phase, onClose }: Props) {
     let cancelled = false;
     loader().then((mod) => {
       if (cancelled) return;
+      // Set before "loaded" (same batch) so Spread mounts already on the
+      // resumed page: its chapter-crossing check starts from there, and a
+      // jump straight into chapter 12 doesn't count as finishing a chapter.
+      const resumed = resumePosition(mod.default.chapters, useLibrary.getState().bookmarks[book.id]);
+      setPos(resumed);
+      setResumedAt(samePosition(resumed, START) ? null : resumed);
       setText(mod.default);
       setLoadState("loaded");
     });
@@ -162,6 +201,7 @@ export default function ReadingView({ book, phase, onClose }: Props) {
                   text={text}
                   pos={pos}
                   setPos={setPos}
+                  resumedAt={resumedAt}
                   showChapterList={showChapterList}
                   setShowChapterList={setShowChapterList}
                   onClose={close}
@@ -180,6 +220,7 @@ function Spread({
   text,
   pos,
   setPos,
+  resumedAt,
   showChapterList,
   setShowChapterList,
   onClose,
@@ -188,6 +229,7 @@ function Spread({
   text: BookText;
   pos: Position;
   setPos: (p: Position) => void;
+  resumedAt: Position | null;
   showChapterList: boolean;
   setShowChapterList: (v: boolean) => void;
   onClose: () => void;
@@ -211,6 +253,18 @@ function Spread({
   // The feed prompt, likewise, fires once per forward crossing into a new
   // chapter — not on Previous back into one already read, and not once per
   // page within the same chapter.
+  // Bookmark: save every spread the reader lands on. Positions are fixed page
+  // indexes, so this is a tiny object and the write is cheap. The title
+  // spread and the final spread both clear it instead: at the start there's
+  // nothing to resume, and a finished book should open fresh next time.
+  useEffect(() => {
+    const { setBookmark, clearBookmark } = useLibrary.getState();
+    if (atEnd || samePosition(pos, START)) clearBookmark(book.id);
+    else setBookmark(book.id, pos);
+  }, [book.id, pos.chapterIdx, pos.pageIdx, atEnd]);
+
+  const showCatBookmark = resumedAt !== null && samePosition(pos, resumedAt);
+
   const prevChapterIdx = useRef(pos.chapterIdx);
   useEffect(() => {
     if (pos.chapterIdx > prevChapterIdx.current) {
@@ -222,6 +276,7 @@ function Spread({
   return (
     <div className="relative flex h-[560px] max-h-[85dvh] flex-col overflow-hidden rounded-2xl bg-ink/10 shadow-2xl">
       <FeedBanner />
+      <AnimatePresence>{showCatBookmark && <CatBookmark />}</AnimatePresence>
       {/* Fixed height (max-height still applies on short windows, whichever is
           smaller wins) — pages used to size the card to their own content, so
           the whole modal visibly grew and shrank on every Next/Previous click.
@@ -386,6 +441,44 @@ function FeedBanner() {
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+// A ribbon bookmark with the cat's face at the bottom, hanging from the top
+// edge of the page you came back to, inside the p-6 page padding so it
+// never covers text. It uses her current fur and eye colour
+// from the customizer. Stays under FeedBanner (z-10) if both are showing.
+function CatBookmark() {
+  const cat = useLibrary((s) => s.look.cat);
+  const reduceMotion = useReducedMotion();
+  const { base, marking } = FUR_PRESETS[cat.fur];
+  return (
+    <motion.div
+      initial={{ y: reduceMotion ? 0 : -48, opacity: reduceMotion ? 1 : 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      exit={{ y: reduceMotion ? 0 : -48, opacity: 0 }}
+      transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 18, delay: 0.35 }}
+      className="pointer-events-none absolute right-1 top-0 z-[5]"
+      role="img"
+      aria-label="Bookmark: you left off here"
+      title="You left off here"
+    >
+      <svg width="20" height="43" viewBox="0 0 26 56" aria-hidden="true">
+        {/* ribbon */}
+        <rect x="6" y="0" width="14" height="34" fill={base} />
+        <rect x="11.5" y="0" width="3" height="34" fill={marking} opacity="0.55" />
+        {/* ears */}
+        <path d="M3 36 L6 26 L11 33 Z" fill={base} />
+        <path d="M23 36 L20 26 L15 33 Z" fill={base} />
+        {/* head */}
+        <ellipse cx="13" cy="42" rx="11" ry="10" fill={base} />
+        <ellipse cx="13" cy="46" rx="6" ry="4.5" fill={marking} />
+        {/* eyes, sleepy-content */}
+        <ellipse cx="9" cy="41" rx="1.6" ry="2" fill={cat.eyeColor} />
+        <ellipse cx="17" cy="41" rx="1.6" ry="2" fill={cat.eyeColor} />
+        <path d="M12 45 L14 45 L13 46.2 Z" fill="#C46A6A" />
+      </svg>
+    </motion.div>
   );
 }
 

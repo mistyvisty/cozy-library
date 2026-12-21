@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import type { Section } from "../data/books";
+import { useLibrary } from "../store/useLibrary";
 
 type Props = {
   section: Section | undefined;
@@ -8,6 +9,7 @@ type Props = {
 };
 
 export default function ShelfPanel({ section, onTake, onClose }: Props) {
+  const bookmarks = useLibrary((s) => s.bookmarks);
   return (
     // Framer Motion owns the whole `transform` property on a motion.div that
     // animates y/scale, which cancels a CSS translate-x-1/2 centering class —
@@ -53,6 +55,7 @@ export default function ShelfPanel({ section, onTake, onClose }: Props) {
                       <span className="block truncate font-display text-[15px] text-ink">{book.title}</span>
                       <span className="block truncate font-body text-xs text-ink/60">
                         {book.author} · {book.year}
+                        {bookmarks[book.id] && <span className="text-ink/80"> · 🐾 bookmarked</span>}
                       </span>
                     </span>
                     <span className="ml-auto shrink-0 rounded-full bg-ink px-3 py-1.5 font-body text-xs font-semibold text-cream">

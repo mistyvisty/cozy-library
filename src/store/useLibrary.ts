@@ -71,6 +71,10 @@ export const OWL_X = 60;
 export type ReadingPhase = "idle" | "walkingToChair" | "sitting" | "reading";
 export type DogState = "asleep" | "awake";
 export type PetId = "cat" | "owl" | "dog";
+// Where a reader left off in one book. Pages are fixed ~750-char chunks made
+// offline by scripts/fetch-books.ts, so the same position shows the same text
+// on a phone and on a laptop; there's no scroll offset to worry about.
+export type Bookmark = { chapterIdx: number; pageIdx: number };
 const PET_ROTATION: PetId[] = ["cat", "owl", "dog"];
 
 type LibraryState = {
@@ -88,6 +92,7 @@ type LibraryState = {
   feedPrompt: boolean;
   happyPet: PetId | null; // brief happy-animation beat after feeding
   booksFinishedCount: number; // drives the plant's growth stage; persisted
+  bookmarks: Record<string, Bookmark>; // by book id; persisted
 
   setLook: <P extends keyof PetLooks>(pet: P, patch: Partial<PetLooks[P]>) => void;
   walkTo: (sectionId: string) => void;
@@ -105,6 +110,8 @@ type LibraryState = {
   notifyChapterFinished: () => void;
   feedPet: () => void;
   clearHappyPet: () => void;
+  setBookmark: (bookId: string, mark: Bookmark) => void;
+  clearBookmark: (bookId: string) => void;
 };
 
 export const useLibrary = create<LibraryState>()(
@@ -128,6 +135,7 @@ export const useLibrary = create<LibraryState>()(
   feedPrompt: false,
   happyPet: null,
   booksFinishedCount: 0,
+  bookmarks: {},
 
   setLook: (pet, patch) => set((s) => ({ look: { ...s.look, [pet]: { ...s.look[pet], ...patch } } })),
   hoverSection: (sectionId) => set({ hoveredSectionId: sectionId }),
@@ -204,6 +212,22 @@ export const useLibrary = create<LibraryState>()(
       return { feedPrompt: false, hungryPet: next, happyPet: fed };
     }),
   clearHappyPet: () => set({ happyPet: null }),
+
+  setBookmark: (bookId, mark) =>
+    set((s) => {
+      const old = s.bookmarks[bookId];
+      // Skip no-op writes, so turning to the page you're already on doesn't
+      // rewrite localStorage.
+      if (old && old.chapterIdx === mark.chapterIdx && old.pageIdx === mark.pageIdx) return s;
+      return { bookmarks: { ...s.bookmarks, [bookId]: mark } };
+    }),
+  clearBookmark: (bookId) =>
+    set((s) => {
+      if (!(bookId in s.bookmarks)) return s;
+      const rest = { ...s.bookmarks };
+      delete rest[bookId];
+      return { bookmarks: rest };
+    }),
     }),
     {
       name: "cozy-library",
@@ -212,7 +236,11 @@ export const useLibrary = create<LibraryState>()(
       // all mid-scene state — resuming those after a fresh load (e.g.
       // "reopen the reading modal mid-walk") wouldn't make sense, so they
       // intentionally reset to their defaults instead.
-      partialize: (state) => ({ look: state.look, booksFinishedCount: state.booksFinishedCount }),
+      partialize: (state) => ({
+        look: state.look,
+        booksFinishedCount: state.booksFinishedCount,
+        bookmarks: state.bookmarks,
+      }),
     }
   )
 );
