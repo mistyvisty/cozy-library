@@ -285,8 +285,10 @@ function Spread({
           the controls bar below is a separate flex sibling, never inside
           this scroll area, so it can't be pushed off-screen. */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-y-auto sm:grid-cols-2">
-        {/* left page */}
-        <div className="flex flex-col bg-cream/95 p-6">
+        {/* left page. While the cat ribbon shows, the page under it gets
+            extra right padding so the ribbon never covers text: on phones
+            the pages stack and this one sits under the ribbon. */}
+        <div className={`flex flex-col bg-cream/95 p-6 ${showCatBookmark ? "pr-16 sm:pr-6" : ""}`}>
           {showTitle ? (
             <div className="m-auto flex flex-col items-center gap-3 text-center">
               <div className="h-28 w-20 rounded-[4px] shadow-lg" style={{ background: book.spineColor }} />
@@ -303,8 +305,8 @@ function Spread({
             </p>
           )}
         </div>
-        {/* right page */}
-        <div className="flex flex-col bg-cream/95 p-6">
+        {/* right page (under the ribbon on wider screens) */}
+        <div className={`flex flex-col bg-cream/95 p-6 ${showCatBookmark ? "sm:pr-16" : ""}`}>
           {right ? (
             <p
               className={`whitespace-pre-line font-body text-[15px] leading-relaxed text-ink/85 ${rightIsChapterEnd ? "m-auto text-center" : ""}`}
@@ -445,25 +447,25 @@ function FeedBanner() {
 }
 
 // A ribbon bookmark with the cat's face at the bottom, hanging from the top
-// edge of the page you came back to, inside the p-6 page padding so it
-// never covers text. It uses her current fur and eye colour
-// from the customizer. Stays under FeedBanner (z-10) if both are showing.
+// edge of the page you came back to. The page under it gets extra right
+// padding while it shows (see Spread), so it never covers text. It uses
+// her current fur and eye colour from the customizer. Stays under FeedBanner (z-10) if both are showing.
 function CatBookmark() {
   const cat = useLibrary((s) => s.look.cat);
   const reduceMotion = useReducedMotion();
   const { base, marking } = FUR_PRESETS[cat.fur];
   return (
     <motion.div
-      initial={{ y: reduceMotion ? 0 : -48, opacity: reduceMotion ? 1 : 0 }}
+      initial={{ y: reduceMotion ? 0 : -96, opacity: reduceMotion ? 1 : 0 }}
       animate={{ y: 0, opacity: 1 }}
-      exit={{ y: reduceMotion ? 0 : -48, opacity: 0 }}
+      exit={{ y: reduceMotion ? 0 : -96, opacity: 0 }}
       transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 18, delay: 0.35 }}
-      className="pointer-events-none absolute right-1 top-0 z-[5]"
+      className="pointer-events-none absolute right-3 top-0 z-[5]"
       role="img"
       aria-label="Bookmark: you left off here"
       title="You left off here"
     >
-      <svg width="20" height="43" viewBox="0 0 26 56" aria-hidden="true">
+      <svg width="40" height="86" viewBox="0 0 26 56" aria-hidden="true">
         {/* ribbon */}
         <rect x="6" y="0" width="14" height="34" fill={base} />
         <rect x="11.5" y="0" width="3" height="34" fill={marking} opacity="0.55" />
